@@ -17,4 +17,4 @@ changes only by editing this file first. Context: [`phase1-architecture.md`](pha
 | D-CP10 | SIP passwords are system-generated (24+ chars), shown once in the portal, never emailed, logged or sent to CloudBSS. | Proposed | §7.1 |
 | D-CP11 | PSTN access only through licensed operators' SIP trunks; no PSTN launch in a country until the licence position is confirmed in writing. Uganda first. | Proposed | §6 |
 | D-CP12 | Pilot on DigitalOcean; region chosen from measured latency; local edge node reconsidered at the Growth stage. | Proposed | §3.5 |
-| D-CP13 | PIS and PBX deployment code live in a new private repository `dishnetafrica/cloudpbx`, separate from Secure Connect. | Proposed | §10 |
+| D-CP13 | PIS and PBX deployment code live in a new private repository `dishnetafrica/cloudpbx`, separate from Secure Connect. | **Approved 2026-12-07** (DishNet created the repository) | §10 |
