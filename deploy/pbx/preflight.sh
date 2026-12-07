@@ -46,7 +46,9 @@ valid_cidr_list "${CLOUDPBX_CARRIER_ALLOW:-}" 1 2>/dev/null && pass "CLOUDPBX_CA
 # Public IPv4 on the interface (DigitalOcean: no 1:1 NAT)
 pub=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -vE '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)' | head -1)
 [[ -n $pub ]] && pass "public IPv4 on interface: $pub" || bad "no public IPv4 on any interface"
-priv=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -E '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)' | head -1)
+# DigitalOcean: the VPC address is on eth1; eth0 also carries a 10.x "anchor" address.
+priv=$(ip -4 -o addr show dev eth1 scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+[[ -n $priv ]] || priv=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -E '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)' | head -1)
 [[ -n $priv ]] && pass "VPC address: $priv" || wrn "no private VPC address (needed later for the integration service)"
 
 # DNS
