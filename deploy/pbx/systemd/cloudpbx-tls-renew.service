@@ -1,0 +1,8 @@
+[Unit]
+Description=DishNet Cloud PBX - renew TLS certificate
+After=network-online.target freeswitch.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cloudpbx-tls-renew

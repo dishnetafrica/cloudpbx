@@ -1,0 +1,15 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  deploy-scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -x -e SC1091,SC2015 deploy/pbx/*.sh tests/run.sh tools/latency-test.sh
+      - name: unit tests (incl. iptables-restore --test of generated rules)
+        run: sudo RUN_IPTABLES=1 bash tests/run.sh

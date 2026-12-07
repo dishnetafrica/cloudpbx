@@ -39,8 +39,9 @@ Date: 2026-12-07 · Decision record: [`decisions.md`](decisions.md)
 
 ## 1. Recommendation in one page
 
-1. **Voice engine: FreeSWITCH 1.10.x** (MPL 1.1), installed from packages on
-   **Debian 12** VMs — not in Docker.
+1. **Voice engine: FreeSWITCH** (MPL 1.1), built by the official FusionPBX
+   installer on **Debian 12** VMs — not in Docker. *(Amended in Phase 2: the
+   installer now compiles FreeSWITCH from source by default; see D-CP1.)*
 2. **PBX management and multi-tenancy: FusionPBX** (MPL 1.1), stock, upgraded
    from upstream, with **no local modifications** to its code. Each customer is
    one FusionPBX *domain* (tenant).
@@ -224,7 +225,7 @@ portals and backups. This is a commercial decision for DishNet.
 | Item | Design |
 |---|---|
 | Public addressing | Reserved IPv4 on pbx-01 (survives Droplet rebuild). DO assigns the public IP directly to `eth0` — no 1:1 NAT on the server side, which simplifies FreeSWITCH (`ext-sip-ip`/`ext-rtp-ip` = public IP). |
-| Tenant SIP hostnames | `<tenant>.pbx.<dishnet-domain>` (wildcard DNS → Reserved IP). FusionPBX domain = that FQDN = SIP realm. Wildcard TLS certificate via Let's Encrypt DNS-01. |
+| Tenant SIP hostnames | `<tenant>.sip.dishnetuganda.com` (wildcard DNS → Reserved IP). FusionPBX domain = that FQDN = SIP realm. Wildcard TLS certificate via Let's Encrypt DNS-01. |
 | Transports | TLS 5061 (default for phones that support it), UDP/TCP 5060 for devices that do not. TLS also defeats broken router SIP ALGs. |
 | Media | SRTP where the endpoint supports it, RTP otherwise; RTP range UDP 16384–32768 (FreeSWITCH default). |
 | Customer NAT / CGNAT | Endpoints always initiate; short registration expiry (60–120 s) or SIP keep-alives; `NDLB`/NAT handling per FusionPBX defaults; no port forwarding at customer sites. |
@@ -248,7 +249,7 @@ portals and backups. This is a commercial decision for DishNet.
 ### 4.1 Tenant model
 
 ```
-CloudBSS customer ──1:1── PIS tenant ──1:1── FusionPBX domain (acme.pbx.<dishnet-domain>)
+CloudBSS customer ──1:1── PIS tenant ──1:1── FusionPBX domain (acme.sip.dishnetuganda.com)
                                 │
                                 ├── extensions (FusionPBX v_extensions, domain_uuid-scoped)
                                 ├── users + groups (customer admin / user / viewer)
@@ -419,7 +420,7 @@ position.
 | Threat | Controls |
 |---|---|
 | **Toll fraud** (stolen credentials → premium/international calls) — the #1 financial risk | International **off by default** per tenant; allow-list of destination countries per tenant; premium/satellite prefixes blocked globally; per-tenant and per-extension concurrent-call limits (FreeSWITCH `limit`); daily spend cap with automatic block + alert; after-hours international block option; real-time alert on unusual destinations or call bursts. |
-| SIP brute force / scanning | Random 24+ char SIP passwords (never user-chosen); fail2ban on FreeSWITCH auth failures (FusionPBX installer ships filters); SIP user-agent/scanner blocking; registration rate limits; optional per-tenant IP restriction (CIDR) for desk-phone-only offices. |
+| SIP brute force / scanning | Random 24+ char SIP passwords (never user-chosen); FusionPBX **Event Guard** service blocks IPs after SIP auth failures (fail2ban keeps SSH/web jails); SIP user-agent/scanner blocking; registration rate limits; optional per-tenant IP restriction (CIDR) for desk-phone-only offices. |
 | Admin interface compromise | FusionPBX UI, SSH, Grafana, PostgreSQL, ESL reachable **only** over VPN/VPC; DO Cloud Firewall + nftables default-deny; MFA on PIS staff console and customer portal admins. |
 | Cross-tenant access | §4.2 + §4.4 tests. |
 | Credential exposure | SIP passwords stored by FusionPBX (FreeSWITCH requires recoverable secrets for digest auth) → DB encrypted volume, DB only on VPC, backups encrypted; shown once in the portal, never emailed, never logged, never sent to CloudBSS. Portal/user passwords: bcrypt/argon2. Secrets in `.env` files with 0600, not in Git. |
