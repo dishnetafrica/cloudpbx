@@ -122,6 +122,8 @@ for f in "$ROOT"/deploy/pbx/*.sh; do ok bash -n "$f"; done
 inst=$(cat "$ROOT/deploy/pbx/install.sh")
 has   "$inst" 'CLOUDPBX_FPI_COMMIT' "installer pinned"
 lacks "$inst" 'curl | sh' "no pipe-to-shell"
+has   "$inst" 'DEBIAN_FRONTEND=noninteractive' "installer never prompts"
+has   "$inst" './install.sh ) </dev/null' "installer gets no keyboard input"
 h=$(cat "$ROOT/deploy/pbx/harden.sh")
 has   "$h" 'iptables-apply -t 60' "firewall applied with auto-revert"
 has   "$h" 'ip_in_list "$ssh_src"' "lock-out guard"

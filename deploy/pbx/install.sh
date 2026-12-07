@@ -18,6 +18,10 @@ parse_mode "${1:-}"
 require_root
 load_env
 
+# Never prompt: upstream's pre-install.sh sets DEBIAN_FRONTEND, which this wrapper
+# replaces; apt-listchanges would otherwise open a pager and wait for a key.
+export DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none NEEDRESTART_MODE=a
+
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 SRC=/usr/src/fusionpbx-install.sh
 LOG=/root/cloudpbx-install-$STAMP.log
@@ -68,9 +72,11 @@ done
 say "## 3. run the official installer (output -> $LOG, mode 600)"
 if [[ $APPLY -eq 1 ]]; then
   install -m 600 /dev/null "$LOG"
-  ( cd "$SRC/debian" && ./install.sh ) >>"$LOG" 2>&1 || die "official installer failed — see $LOG (contains secrets: do not paste it; paste 'tail -50' after removing passwords)"
+  ( cd "$SRC/debian" && ./install.sh ) </dev/null >>"$LOG" 2>&1 || die "official installer failed — see $LOG (contains secrets: do not paste it; paste 'tail -50' after removing passwords)"
 else
-  plan "cd $SRC/debian && ./install.sh >> $LOG 2>&1"
+  plan "cd $SRC/debian && ./install.sh </dev/null >> $LOG 2>&1   (non-interactive)"
+  say "  While it runs: watch progress with  tail -f $LOG  in another window; do not type"
+  say "  into the install window. Detach from tmux with Ctrl+B then D."
 fi
 
 say "## 4. record versions"
