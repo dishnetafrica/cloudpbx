@@ -69,6 +69,21 @@ eq    "$(grep -c '^COMMIT$' <<<"$r")" 2 "two tables committed"
 r=$(render_rules_v4 '165.227.89.92' '196.0.0.10,196.0.0.11')
 has   "$r" '-A INPUT -s 196.0.0.10 -p udp --dport 5080:5081 -j ACCEPT' "carrier 1"
 has   "$r" '-A INPUT -s 196.0.0.11 -p tcp --dport 5080:5081 -j ACCEPT' "carrier 2"
+r=$(render_rules_v4 '10.99.0.0/24' '' yes 51820)
+has   "$r" '-A INPUT -p tcp --dport 22 -j ACCEPT' "ssh open when SSH_OPEN=yes"
+lacks "$r" '-s 10.99.0.0/24 -p tcp --dport 22' "no redundant per-cidr ssh rule"
+has   "$r" '-A INPUT -s 10.99.0.0/24 -p tcp --dport 443 -j ACCEPT' "web UI only from admin VPN"
+lacks "$r" '-A INPUT -p tcp --dport 443 -j ACCEPT' "web UI never open to all"
+has   "$r" '-A INPUT -p udp --dport 51820 -j ACCEPT' "admin VPN port open"
+r=$(render_rules_v4 '10.99.0.0/24' '' no '')
+lacks "$r" '51820' "no VPN port unless configured"
+lacks "$r" '-A INPUT -p tcp --dport 22 -j ACCEPT' "ssh closed to all by default"
+ok  valid_port 51820
+nok valid_port 0
+nok valid_port 70000
+nok valid_port '51820;x'
+k=$(head -c 32 /dev/urandom | base64); export k
+ok  eval '[[ $k =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]]'
 r6=$(render_rules_v6)
 has   "$r6" ':INPUT DROP [0:0]' "v6 default drop"
 has   "$r6" '-A INPUT -p ipv6-icmp -j ACCEPT' "v6 icmp for neighbour discovery"
@@ -76,6 +91,7 @@ lacks "$r6" 'dport' "v6 opens no service port"
 
 if [[ ${RUN_IPTABLES:-0} == 1 ]]; then
   ok bash -c "$(declare -f split_list render_rules_v4); render_rules_v4 '165.227.89.92,41.210.1.0/28' '196.0.0.10' | iptables-restore --test"
+  ok bash -c "$(declare -f split_list render_rules_v4); render_rules_v4 '10.99.0.0/24' '' yes 51820 | iptables-restore --test"
   ok bash -c "$(declare -f render_rules_v6); render_rules_v6 | ip6tables-restore --test"
 fi
 
@@ -109,6 +125,8 @@ lacks "$inst" 'curl | sh' "no pipe-to-shell"
 h=$(cat "$ROOT/deploy/pbx/harden.sh")
 has   "$h" 'iptables-apply -t 60' "firewall applied with auto-revert"
 has   "$h" 'ip_in_list "$ssh_src"' "lock-out guard"
+grep -q 'PrivateKey = %s' "$ROOT/deploy/pbx/admin-vpn.sh" && ok true
+lacks "$(grep -n 'say\|printf' "$ROOT/deploy/pbx/admin-vpn.sh" | grep -v 'PrivateKey = %s' | grep -v 'already in your app')" '$key' "admin VPN never prints the server private key"
 lacks "$h" 'sshd_config' "harden never edits sshd"
 nok   grep -rEn '(password|passwd)[[:space:]]*=[[:space:]]*[A-Za-z0-9]{8,}' "$ROOT/deploy"
 

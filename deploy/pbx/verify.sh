@@ -24,7 +24,7 @@ systemctl is-active --quiet snmpd && bad "snmpd running (installer default commu
 systemctl is-active --quiet cloudpbx-tls-renew.timer && pass "TLS renewal timer active" || wrn "TLS renewal timer not active (run tls.sh)"
 
 # Listening sockets: only these may listen on a non-loopback address
-allowed_public='^(22|80|443|5060|5061|5080|5081)$'
+allowed_public="^(22|80|443|5060|5061|5080|5081${CLOUDPBX_ADMIN_VPN_PORT:+|$CLOUDPBX_ADMIN_VPN_PORT})\$"
 while read -r proto addr; do
   port=${addr##*:}; ip=${addr%:*}; ip=${ip#[}; ip=${ip%]}
   case $ip in 127.*|::1) continue ;; esac
@@ -46,9 +46,19 @@ pgh=$(find /etc/postgresql -path '*/main/pg_hba.conf' 2>/dev/null | head -1)
 # Firewall
 iptables -S INPUT | grep -q -- '-P INPUT DROP' && pass "IPv4 INPUT policy DROP" || bad "IPv4 INPUT policy not DROP"
 ip6tables -S INPUT | grep -q -- '-P INPUT DROP' && pass "IPv6 INPUT policy DROP" || bad "IPv6 INPUT policy not DROP"
-for p in 22 443; do
-  iptables -S INPUT | grep -E -- "--dport $p -j ACCEPT" | grep -qv -- ' -s ' && bad "port $p open to everyone" || pass "port $p restricted to allowlist"
-done
+open_to_all() { iptables -S INPUT | grep -E -- "--dport $1 -j ACCEPT" | grep -qv -- ' -s '; }
+open_to_all 443 && bad "port 443 (web UI) open to everyone" || pass "port 443 restricted to ${CLOUDPBX_ADMIN_ALLOW:-allowlist}"
+if [[ ${CLOUDPBX_SSH_OPEN:-no} == yes ]]; then
+  pa=$(sshd -T 2>/dev/null | awk '$1=="passwordauthentication"{print $2}')
+  [[ $pa == no ]] && pass "SSH open to all, keys only" || wrn "SSH open to all AND password login enabled — switch to keys"
+  systemctl is-active --quiet fail2ban && pass "fail2ban protects SSH" || bad "fail2ban not running while SSH is open"
+else
+  open_to_all 22 && bad "port 22 open to everyone" || pass "port 22 restricted to allowlist"
+fi
+if [[ -n ${CLOUDPBX_ADMIN_VPN_PORT:-} ]]; then
+  systemctl is-active --quiet wg-quick@wg-admin && pass "admin VPN wg-admin up on UDP ${CLOUDPBX_ADMIN_VPN_PORT}" || bad "admin VPN wg-admin not running"
+  say "INFO  admin VPN peers: $(wg show wg-admin peers 2>/dev/null | wc -l)"
+fi
 for p in 7443 1194; do iptables -S INPUT | grep -q -- "--dport $p " && bad "port $p open" || pass "port $p closed"; done
 iptables -S INPUT | grep -q -- '-j sip-auth-fail' && pass "event_guard chains hooked" || bad "event_guard chains missing"
 

@@ -40,24 +40,25 @@ FRA1 is the default if there is no clear winner.
 
    | Type | Protocol | Ports | Sources |
    |---|---|---|---|
-   | Inbound | TCP | 22 | `165.227.89.92` (Secure Connect hub) + DishNet office fixed IP |
-   | Inbound | TCP | 443 | same as SSH |
+   | Inbound | TCP | 22 | All IPv4 (DigitalOcean web console; staff on Starlink have no fixed IP) |
+   | Inbound | UDP | 51820 | All IPv4 (admin VPN — the only way to the web UI) |
    | Inbound | TCP | 80 | All IPv4 (Let's Encrypt; nginx redirects to 443) |
    | Inbound | UDP + TCP | 5060–5061 | All IPv4 (phones) |
    | Inbound | UDP | 16384–32768 | All IPv4 (voice) |
    | Inbound | ICMP | — | All IPv4 |
    | Outbound | all | all | all |
 
-   Ports 5080–5081 (SIP trunks) stay closed until a carrier is contracted.
-   The server applies the same rules itself (`harden.sh`), so either layer alone
-   still protects it.
+   Port 443 is **not** opened: the FusionPBX web UI is reached only through the
+   admin VPN (traffic arrives inside UDP 51820). Ports 5080–5081 (SIP trunks) stay
+   closed until a carrier is contracted. The server applies the same rules itself
+   (`harden.sh`), so either layer alone still protects it.
 
-4. **Staff access path:** SSH and the web UI are reachable only from the
-   addresses above. Staff connect through **DishNet Secure Connect** (WireGuard)
-   with the hub as exit, or from the office. *Check:* the Secure Connect hub must
-   NAT staff traffic to its public IP for this to work; if it does not
-   (Secure Connect forwards only between peers by design), use the office IP for
-   now and we add a staff-access peer policy in Phase 3.
+4. **Staff access path (decision D-CP20):** DishNet staff work over Starlink (CGNAT,
+   no fixed public IP), so access cannot be limited by IP. Instead:
+   * **Web UI:** a small WireGuard VPN on the PBX itself (`admin-vpn.sh`); each
+     staff laptop has its own key in the WireGuard app; 443 accepts only the VPN subnet `10.99.0.0/24`.
+   * **SSH:** open (`CLOUDPBX_SSH_OPEN=yes`) so DigitalOcean's web console works;
+     fail2ban bans after 6 failed logins; move to key-only SSH (§6a).
 
 ## 3. DNS (at the `dishnetuganda.com` DNS provider)
 
@@ -101,6 +102,32 @@ read it on the server (`grep -A1 'username:' /root/cloudpbx-install-*.log`), do 
 
 Rollback for this step: destroy and re-create the Droplet (Reserved IP/DNS unchanged).
 
+## 5a. Admin VPN (before hardening)
+
+```bash
+bash /opt/cloudpbx/deploy/pbx/admin-vpn.sh setup --apply
+```
+
+On each staff Mac/PC: install **WireGuard** (Mac App Store / wireguard.com) →
+**Add Empty Tunnel** → name it `DishNet PBX` → copy the **public key** it shows. On the server:
+
+```bash
+bash /opt/cloudpbx/deploy/pbx/admin-vpn.sh add-peer staff-name PUBLIC_KEY --apply
+```
+
+Paste the printed `[Peer]` block and `Address` line into the tunnel (keep the app's
+own `PrivateKey` line), save, activate. Set the env file:
+
+```bash
+sed -i -e 's/^CLOUDPBX_ADMIN_ALLOW=.*/CLOUDPBX_ADMIN_ALLOW=10.99.0.0\/24/' /etc/cloudpbx/cloudpbx.env
+grep -q '^CLOUDPBX_ADMIN_VPN_PORT=' /etc/cloudpbx/cloudpbx.env || echo 'CLOUDPBX_ADMIN_VPN_PORT=51820' >> /etc/cloudpbx/cloudpbx.env
+grep -q '^CLOUDPBX_SSH_OPEN=' /etc/cloudpbx/cloudpbx.env || echo 'CLOUDPBX_SSH_OPEN=yes' >> /etc/cloudpbx/cloudpbx.env
+```
+
+The VPN starts answering once `harden.sh` opens UDP 51820. Web UI:
+`https://10.99.0.1` (accept the certificate warning — the certificate names
+`sip.dishnetuganda.com`), log in as `admin@sip.dishnetuganda.com`.
+
 ## 6. Harden
 
 ```bash
@@ -108,7 +135,7 @@ bash /opt/cloudpbx/deploy/pbx/harden.sh             # dry run — [paste]
 bash /opt/cloudpbx/deploy/pbx/harden.sh --apply
 ```
 
-When it reaches the firewall, **open a second SSH session**, confirm it connects,
+When it reaches the firewall, **open a second SSH session (or a second web-console tab)**, confirm it connects,
 then answer `y` in the first. If you do nothing, the old rules come back after 60 s.
 
 What it changes and why (all found by reading the pinned installer):
@@ -125,6 +152,13 @@ What it changes and why (all found by reading the pinned installer):
 
 Backups of every replaced file: `/var/backups/cloudpbx/<stamp>/`.
 
+### 6a. Key-only SSH (recommended soon)
+
+On your Mac: `ssh-keygen -t ed25519` then `cat ~/.ssh/id_ed25519.pub`; on the server,
+append that line to `/root/.ssh/authorized_keys`. Test a new SSH login with the key,
+then (only then) set `PasswordAuthentication no` in `/etc/ssh/sshd_config.d/50-cloudpbx.conf`
+and `systemctl reload ssh`. The DigitalOcean Recovery Console remains the fallback.
+
 ## 7. TLS certificate
 
 ```bash
@@ -132,8 +166,7 @@ bash /opt/cloudpbx/deploy/pbx/tls.sh               # dry run
 bash /opt/cloudpbx/deploy/pbx/tls.sh --apply
 ```
 
-Then **enable SIP over TLS** in FusionPBX (it is off by default in 5.6), from a browser
-allowed by the firewall: `https://sip.dishnetuganda.com` → log in as admin →
+Then **enable SIP over TLS** in FusionPBX (it is off by default in 5.6), over the admin VPN: `https://10.99.0.1` → log in as admin →
 **change the admin password** → **Advanced → Variables**:
 
 | Variable | Set to |

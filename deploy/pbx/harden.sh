@@ -9,7 +9,7 @@
 #   2. file modes: /etc/fusionpbx/config.conf 640 root:www-data; DB-password cron files 700
 #   3. replaces the default event-socket password "ClueCon" with a random one
 #      (event_socket.conf.xml + switch.event_socket.password in config.conf + /root/.fs_cli_conf)
-#   4. firewall: SSH/HTTPS only from CLOUDPBX_ADMIN_ALLOW, carrier ports only from
+#   4. firewall: HTTPS (and SSH unless CLOUDPBX_SSH_OPEN=yes) only from CLOUDPBX_ADMIN_ALLOW, carrier ports only from
 #      CLOUDPBX_CARRIER_ALLOW, applied with iptables-apply (auto-reverts in 60 s
 #      unless you confirm from a NEW SSH session — protects against lock-out);
 #      IPv6 inbound closed (the installer leaves it open; all services are IPv4)
@@ -33,6 +33,13 @@ say "# DishNet Cloud PBX hardening — $(hostname) — $STAMP — mode: $([[ $AP
 [[ -f $CONF && -f $ESL_XML ]] || die "FusionPBX/FreeSWITCH not installed (run install.sh first)"
 valid_cidr_list "${CLOUDPBX_ADMIN_ALLOW:-}" || die "CLOUDPBX_ADMIN_ALLOW missing/invalid — refusing (it controls who can SSH in)"
 valid_cidr_list "${CLOUDPBX_CARRIER_ALLOW:-}" 1 || die "CLOUDPBX_CARRIER_ALLOW invalid"
+SSH_OPEN=${CLOUDPBX_SSH_OPEN:-no}
+[[ $SSH_OPEN == yes || $SSH_OPEN == no ]] || die "CLOUDPBX_SSH_OPEN must be yes or no"
+VPN_PORT=${CLOUDPBX_ADMIN_VPN_PORT:-}
+[[ -z $VPN_PORT ]] || valid_port "$VPN_PORT" || die "CLOUDPBX_ADMIN_VPN_PORT invalid"
+if [[ -n $VPN_PORT ]] && ! systemctl is-active --quiet wg-quick@wg-admin; then
+  die "CLOUDPBX_ADMIN_VPN_PORT is set but the admin VPN is not running — run admin-vpn.sh setup --apply first"
+fi
 
 backup() { local f; for f in "$@"; do [[ -e $f ]] && run install -D -m 600 "$f" "$BK$f"; done; return 0; }
 
@@ -75,15 +82,19 @@ grep -q 'name="listen-ip" value="127.0.0.1"' "$ESL_XML" && say "  ESL listens on
 say "## 4. firewall"
 RULES6=/etc/iptables/rules.v6
 tmp=$(mktemp); tmp6=$(mktemp); trap 'rm -f "$tmp" "$tmp6"' EXIT
-render_rules_v4 "$CLOUDPBX_ADMIN_ALLOW" "${CLOUDPBX_CARRIER_ALLOW:-}" > "$tmp"
+render_rules_v4 "$CLOUDPBX_ADMIN_ALLOW" "${CLOUDPBX_CARRIER_ALLOW:-}" "$SSH_OPEN" "$VPN_PORT" > "$tmp"
 render_rules_v6 > "$tmp6"
 iptables-restore --test < "$tmp" || die "generated IPv4 rules rejected by iptables-restore --test"
 ip6tables-restore --test < "$tmp6" || die "generated IPv6 rules rejected by ip6tables-restore --test"
 ssh_src=${SSH_CONNECTION:-}; ssh_src=${ssh_src%% *}
 if [[ -n $ssh_src ]]; then
   [[ $ssh_src == *:* ]] && die "you are connected over IPv6 ($ssh_src); SSH over IPv4 instead — IPv6 inbound is about to be closed"
-  ip_in_list "$ssh_src" "$CLOUDPBX_ADMIN_ALLOW" || die "your SSH source $ssh_src is not in CLOUDPBX_ADMIN_ALLOW — refusing to lock you out. Connect via the VPN/allowed IP, or add it."
-  say "  your SSH source $ssh_src is in CLOUDPBX_ADMIN_ALLOW"
+  if [[ $SSH_OPEN == yes ]]; then
+    say "  SSH stays open to all (CLOUDPBX_SSH_OPEN=yes) — your session from $ssh_src is safe"
+  else
+    ip_in_list "$ssh_src" "$CLOUDPBX_ADMIN_ALLOW" || die "your SSH source $ssh_src is not in CLOUDPBX_ADMIN_ALLOW — refusing to lock you out. Connect via the VPN/allowed IP, or add it."
+    say "  your SSH source $ssh_src is in CLOUDPBX_ADMIN_ALLOW"
+  fi
 fi
 if [[ -f $RULES ]] && cmp -s "$tmp" "$RULES"; then
   say "  IPv4 rules unchanged"
@@ -106,6 +117,12 @@ else
   backup "$RULES6"
   run install -m 600 "$tmp6" "$RULES6"
   if [[ $APPLY -eq 1 ]]; then ip6tables-restore < "$RULES6"; say "  [do]   ip6tables-restore < $RULES6"; else plan "ip6tables-restore < $RULES6"; fi
+fi
+
+if [[ $SSH_OPEN == yes ]]; then
+  pa=$(sshd -T 2>/dev/null | awk '$1=="passwordauthentication"{print $2}')
+  [[ $pa == no ]] && say "  sshd: password login disabled (keys only) — good for open SSH" \
+    || warn "sshd allows PASSWORD login while SSH is open to the internet. fail2ban bans after 6 failures, but switch to SSH keys soon (runbook §6a)."
 fi
 
 say "## 5. unattended security updates"
